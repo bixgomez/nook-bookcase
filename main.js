@@ -35,9 +35,12 @@ const moveSpeed = 8; // feet per second
 const clock = new THREE.Clock();
 
 const turnSpeed = 2; // radians per second
+const minCameraY = 0; // Floor level
 
 document.addEventListener('keydown', (e) => {
-    if (e.ctrlKey) {
+    // Tilt: Ctrl (Linux/Windows) or Alt/Option (macOS, where Ctrl+Arrow is
+    // reserved by Mission Control and Spaces).
+    if (e.ctrlKey || e.altKey) {
         e.preventDefault();
         switch (e.code) {
             case 'ArrowUp':   moveState.tiltUp = true; break;
@@ -47,8 +50,10 @@ document.addEventListener('keydown', (e) => {
     }
     if (e.shiftKey) {
         switch (e.code) {
-            case 'ArrowUp':   moveState.up = true; break;
-            case 'ArrowDown': moveState.down = true; break;
+            case 'ArrowUp':    moveState.up = true; break;
+            case 'ArrowDown':  moveState.down = true; break;
+            case 'ArrowLeft':  moveState.left = true; break;
+            case 'ArrowRight': moveState.right = true; break;
         }
         return;
     }
@@ -59,6 +64,11 @@ document.addEventListener('keydown', (e) => {
         case 'KeyD':                     moveState.right = true; break;
         case 'ArrowLeft':                moveState.turnLeft = true; break;
         case 'ArrowRight':               moveState.turnRight = true; break;
+        case 'KeyZ':                     moveState.tiltUp = true; break;
+        case 'KeyC':                     moveState.tiltDown = true; break;
+        case 'KeyX':                     levelView(); break;
+        case 'KeyE':                     moveState.up = true; break;
+        case 'KeyQ':                     moveState.down = true; break;
     }
 });
 
@@ -70,8 +80,12 @@ document.addEventListener('keyup', (e) => {
         case 'KeyS':      moveState.backward = false; break;
         case 'KeyA':      moveState.left = false; break;
         case 'KeyD':      moveState.right = false; break;
-        case 'ArrowLeft':  moveState.turnLeft = false; break;
-        case 'ArrowRight': moveState.turnRight = false; break;
+        case 'ArrowLeft':  moveState.turnLeft = false; moveState.left = false; break;
+        case 'ArrowRight': moveState.turnRight = false; moveState.right = false; break;
+        case 'KeyZ':      moveState.tiltUp = false; break;
+        case 'KeyC':      moveState.tiltDown = false; break;
+        case 'KeyE':      moveState.up = false; break;
+        case 'KeyQ':      moveState.down = false; break;
     }
 });
 
@@ -126,6 +140,13 @@ scene.add(ground);
 const grid = new THREE.GridHelper(100, 100, 0x88bbdd, 0x88bbdd);
 grid.position.y = -0.005;
 scene.add(grid);
+
+const roomGrid = new THREE.GridHelper(12, 24, 0xf7d26a, 0xf7d26a);
+roomGrid.position.y = 0.012;
+roomGrid.position.z = -0.08;
+roomGrid.material.transparent = true;
+roomGrid.material.opacity = 0.45;
+scene.add(roomGrid);
 
 // Floor — interior faces up, exterior faces down
 const floor = new THREE.Mesh(new THREE.PlaneGeometry(roomWidth, roomDepth), floorMaterial);
@@ -263,6 +284,51 @@ facePanel.castShadow = true;
 facePanel.receiveShadow = true;
 scene.add(facePanel);
 
+// --- Default view and inspection controls ---
+const statusEl = document.querySelector('#status');
+const resetButton = document.querySelector('#reset-view');
+const gridButton = document.querySelector('#toggle-grid');
+
+const defaultView = {
+    label: 'Front view',
+    position: new THREE.Vector3(0, 4.2, 17),
+    target: new THREE.Vector3(0, 3, -halfD + 0.45),
+};
+
+function lookAtTarget(target) {
+    camera.lookAt(target);
+    camera.rotation.z = 0;
+}
+
+// Level the view: smoothly ease the Z/C tilt (pitch) back to horizontal,
+// without moving or turning. The easing itself runs in the animation loop.
+let leveling = false;
+
+function levelView() {
+    leveling = true;
+}
+
+function applyDefaultView() {
+    if (controls.isLocked) controls.unlock();
+    camera.position.copy(defaultView.position);
+    lookAtTarget(defaultView.target);
+    statusEl.textContent = defaultView.label;
+}
+
+resetButton.addEventListener('click', (event) => {
+    event.stopPropagation();
+    applyDefaultView();
+});
+
+gridButton.addEventListener('click', (event) => {
+    event.stopPropagation();
+    grid.visible = !grid.visible;
+    roomGrid.visible = grid.visible;
+    gridButton.classList.toggle('active', grid.visible);
+});
+
+applyDefaultView();
+
 // --- Handle window resize ---
 window.addEventListener('resize', () => {
     camera.aspect = window.innerWidth / window.innerHeight;
@@ -285,8 +351,22 @@ function animate() {
     if (moveState.turnRight) camera.rotation.y -= turnSpeed * delta;
     if (moveState.up) camera.position.y += distance;
     if (moveState.down) camera.position.y -= distance;
-    if (moveState.tiltUp) camera.rotation.x += turnSpeed * delta;
-    if (moveState.tiltDown) camera.rotation.x -= turnSpeed * delta;
+    if (moveState.tiltUp) { camera.rotation.x += turnSpeed * delta; leveling = false; }
+    if (moveState.tiltDown) { camera.rotation.x -= turnSpeed * delta; leveling = false; }
+
+    // Ease pitch (and any roll) back to level when leveling is active.
+    if (leveling) {
+        const t = 1 - Math.exp(-delta * 12); // framerate-independent easing
+        camera.rotation.x += (0 - camera.rotation.x) * t;
+        camera.rotation.z += (0 - camera.rotation.z) * t;
+        if (Math.abs(camera.rotation.x) < 0.0005 && Math.abs(camera.rotation.z) < 0.0005) {
+            camera.rotation.x = 0;
+            camera.rotation.z = 0;
+            leveling = false;
+        }
+    }
+
+    camera.position.y = Math.max(camera.position.y, minCameraY);
 
     renderer.render(scene, camera);
 }
